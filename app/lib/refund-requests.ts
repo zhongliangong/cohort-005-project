@@ -98,3 +98,54 @@ export function buildRefundRequestEmail(input: {
     ].join("\n"),
   };
 }
+
+export function buildRefundApprovedEmail(input: {
+  buyerName: string;
+  buyerEmail: string;
+  courseTitle: string;
+  amountRefunded: number;
+  kind: "individual" | "team";
+}) {
+  return {
+    to: input.buyerEmail,
+    subject: `Refund approved — ${input.courseTitle}`,
+    body: [
+      `Hi ${input.buyerName},`,
+      "",
+      `We have approved your Refund Request for "${input.courseTitle}".`,
+      `We are refunding ${formatPrice(input.amountRefunded)}, the full amount you paid.`,
+      "",
+      input.kind === "team"
+        ? "The seats from this purchase are now void, and their coupons no longer work."
+        : "Your access to the course has ended. We have kept your progress in case you come back.",
+      "",
+      "— The Cadence team",
+    ].join("\n"),
+  };
+}
+
+export function buildRefundDeclinedEmail(input: {
+  buyerName: string;
+  buyerEmail: string;
+  courseTitle: string;
+  declineReason: string;
+  kind: "individual" | "team";
+}) {
+  return {
+    to: input.buyerEmail,
+    subject: `Refund Request declined — ${input.courseTitle}`,
+    body: [
+      `Hi ${input.buyerName},`,
+      "",
+      `We have declined your Refund Request for "${input.courseTitle}".`,
+      "",
+      `The reason: ${input.declineReason}`,
+      "",
+      input.kind === "team"
+        ? "This decision is final. The seats from this purchase can be claimed again."
+        : "This decision is final. You still have access to the course.",
+      "",
+      "— The Cadence team",
+    ].join("\n"),
+  };
+}

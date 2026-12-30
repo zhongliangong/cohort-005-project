@@ -78,6 +78,13 @@
       "when": 1798566060437,
       "tag": "0010_green_solo",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "6",
+      "when": 1798592548869,
+      "tag": "0011_nosy_quasar",
+      "breakpoints": true
     }
   ]
 }

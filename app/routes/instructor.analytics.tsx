@@ -2,6 +2,7 @@ import { Link, isRouteErrorResponse, useSearchParams } from "react-router";
 import { Area, AreaChart, CartesianGrid, XAxis, YAxis } from "recharts";
 import type { Route } from "./+types/instructor.analytics";
 import { requireInstructorOrAdmin } from "~/lib/access.server";
+import { notRefunded } from "~/lib/refund-requests.server";
 import {
   and,
   count,
@@ -217,8 +218,9 @@ function scopeOn(
   return conditions.length > 0 ? and(...conditions) : undefined;
 }
 
+// A refunded Purchase drops out of the period it was made in.
 function purchaseScope(instructorId: number | null, range: AnalyticsRange) {
-  return scopeOn(purchases.createdAt, instructorId, range);
+  return and(scopeOn(purchases.createdAt, instructorId, range), notRefunded());
 }
 
 function sinceRange(dateColumn: SQLiteColumn, range: AnalyticsRange) {
@@ -263,6 +265,7 @@ function getStudentRevenue(
       and(
         inArray(purchases.userId, studentIds),
         notExists(mintedSeats),
+        notRefunded(),
         ownedBy(instructorId)
       )
     )
@@ -743,7 +746,8 @@ function getCourseRevenueByCountry(
     .where(
       and(
         eq(purchases.courseId, courseId),
-        sinceRange(purchases.createdAt, range)
+        sinceRange(purchases.createdAt, range),
+        notRefunded()
       )
     )
     .groupBy(purchases.country)
@@ -1637,7 +1641,7 @@ export default function InstructorAnalytics({
                 amountCents={summary.grossCents}
                 hint={`What students paid, across ${summary.purchaseCount} ${
                   summary.purchaseCount === 1 ? "purchase" : "purchases"
-                }.`}
+                }. Refunded purchases are left out.`}
               />
               <MoneyCard
                 label={`Platform fee (${PLATFORM_FEE_PERCENT}%)`}

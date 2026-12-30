@@ -1,12 +1,16 @@
+import { data } from "react-router";
 import { and, count, desc, eq, inArray, notExists, sql } from "drizzle-orm";
 import { db } from "~/db";
 import {
   coupons,
+  courses,
+  enrollments,
   lessonProgress,
   lessons,
   modules,
   purchases,
   refundRequests,
+  users,
   videoWatchEvents,
   LessonProgressStatus,
   RefundRequestStatus,
@@ -123,9 +127,110 @@ export function getRefundBlocker(purchase: Purchase): RefundBlocker | null {
   );
 }
 
-/** Seats are frozen while a Refund Request on their Purchase is open. */
-export function areSeatsFrozen(purchaseId: number): boolean {
-  return (
-    findRefundRequest(purchaseId)?.status === RefundRequestStatus.Requested
+/**
+ * Seats are frozen while a Refund Request on their Purchase is open, and void
+ * once it is approved. Null means they can be claimed.
+ */
+export function getSeatHold(purchaseId: number): "frozen" | "void" | null {
+  switch (findRefundRequest(purchaseId)?.status) {
+    case RefundRequestStatus.Requested:
+      return "frozen";
+    case RefundRequestStatus.Approved:
+      return "void";
+    default:
+      return null;
+  }
+}
+
+/** For a query on purchases: leaves out the ones that were refunded. */
+export function notRefunded() {
+  return notExists(
+    db
+      .select({ id: refundRequests.id })
+      .from(refundRequests)
+      .where(
+        and(
+          eq(refundRequests.purchaseId, purchases.id),
+          eq(refundRequests.status, RefundRequestStatus.Approved)
+        )
+      )
   );
+}
+
+export type RefundDecision =
+  | { outcome: "approve" }
+  | { outcome: "decline"; reason: string };
+
+/**
+ * Settles an open Refund Request. Approving ends the Buyer's enrollment, or
+ * voids the Seats of a Team Purchase (see getSeatHold). It does not move money:
+ * there is no payment provider, so someone has to send the Refund.
+ */
+export function reviewRefundRequest(
+  requestId: number,
+  reviewerId: number,
+  decision: RefundDecision
+) {
+  return db.transaction((tx) => {
+    const found = tx
+      .select({
+        request: refundRequests,
+        purchase: purchases,
+        course: courses,
+        buyer: users,
+      })
+      .from(refundRequests)
+      .innerJoin(purchases, eq(refundRequests.purchaseId, purchases.id))
+      .innerJoin(courses, eq(purchases.courseId, courses.id))
+      .innerJoin(users, eq(purchases.userId, users.id))
+      .where(eq(refundRequests.id, requestId))
+      .get();
+
+    if (!found) {
+      throw data("Refund Request not found.", { status: 404 });
+    }
+
+    const { request, purchase, course, buyer } = found;
+
+    if (request.status !== RefundRequestStatus.Requested) {
+      throw data("This Refund Request has already been reviewed.", {
+        status: 409,
+      });
+    }
+
+    const seat = tx
+      .select({ id: coupons.id })
+      .from(coupons)
+      .where(eq(coupons.purchaseId, purchase.id))
+      .get();
+    const kind: RefundFacts["use"]["kind"] = seat ? "team" : "individual";
+
+    const approved = decision.outcome === "approve";
+
+    tx.update(refundRequests)
+      .set({
+        status: approved
+          ? RefundRequestStatus.Approved
+          : RefundRequestStatus.Declined,
+        amountRefunded: approved ? purchase.amountPaid : null,
+        declineReason: approved ? null : decision.reason,
+        resolvedAt: new Date().toISOString(),
+        resolvedByUserId: reviewerId,
+      })
+      .where(eq(refundRequests.id, request.id))
+      .run();
+
+    if (approved && kind === "individual") {
+      tx.delete(enrollments)
+        .where(
+          and(
+            eq(enrollments.userId, purchase.userId),
+            eq(enrollments.courseId, purchase.courseId)
+          )
+        )
+        .run();
+    }
+
+    return { purchase, course, buyer, kind };
+  });
 }

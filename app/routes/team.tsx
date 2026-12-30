@@ -21,7 +21,7 @@ import { eq, and, count, desc } from "drizzle-orm";
 import { formatPrice } from "~/lib/utils";
 import { RefundRequestForm } from "~/components/refund-request-form";
 import {
-  areSeatsFrozen,
+  getSeatHold,
   findRefundRequest,
   getRefundBlocker,
 } from "~/lib/refund-requests.server";
@@ -93,7 +93,7 @@ interface CouponRow {
   courseId: number;
   courseTitle: string;
   redeemedByEmail: string | null;
-  frozen: boolean;
+  hold: "frozen" | "void" | null;
   createdAt: string;
 }
 
@@ -134,6 +134,8 @@ export async function loader({ request }: Route.LoaderArgs) {
   >();
 
   for (const coupon of allCoupons) {
+    // Void Seats are gone: they are not part of what the team has.
+    if (getSeatHold(coupon.purchaseId) === "void") continue;
     if (!courseMap.has(coupon.courseId)) {
       const course = getCourseById(coupon.courseId);
       courseMap.set(coupon.courseId, {
@@ -188,7 +190,7 @@ export async function loader({ request }: Route.LoaderArgs) {
       courseId: coupon.courseId,
       courseTitle: course?.title ?? "Unknown Course",
       redeemedByEmail,
-      frozen: areSeatsFrozen(coupon.purchaseId),
+      hold: getSeatHold(coupon.purchaseId),
       createdAt: coupon.createdAt,
     };
   });
@@ -305,7 +307,9 @@ export default function Team({ loaderData }: Route.ComponentProps) {
                       {new Date(purchase.purchasedAt).toLocaleDateString()}
                     </p>
                     <p className="text-sm text-muted-foreground">
-                      {purchase.claimedSeats} / {purchase.seats} seats claimed
+                      {purchase.refundStatus === RefundRequestStatus.Approved
+                        ? `${purchase.seats} seats, now void`
+                        : `${purchase.claimedSeats} / ${purchase.seats} seats claimed`}
                     </p>
                   </div>
                   {purchase.refundStatus && (
@@ -379,9 +383,9 @@ export default function Team({ loaderData }: Route.ComponentProps) {
                         <span className="text-muted-foreground">
                           Claimed by {coupon.redeemedByEmail}
                         </span>
-                      ) : coupon.frozen ? (
+                      ) : coupon.hold ? (
                         <span className="inline-flex items-center rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800 dark:bg-amber-900/30 dark:text-amber-300">
-                          On hold
+                          {coupon.hold === "void" ? "Void" : "On hold"}
                         </span>
                       ) : (
                         <span className="inline-flex items-center rounded-full bg-green-100 px-2 py-0.5 text-xs font-medium text-green-700 dark:bg-green-900/30 dark:text-green-400">
@@ -390,7 +394,7 @@ export default function Team({ loaderData }: Route.ComponentProps) {
                       )}
                     </td>
                     <td className="px-4 py-3">
-                      {!coupon.redeemedByEmail && !coupon.frozen && (
+                      {!coupon.redeemedByEmail && !coupon.hold && (
                         <CopyButton code={coupon.code} />
                       )}
                     </td>

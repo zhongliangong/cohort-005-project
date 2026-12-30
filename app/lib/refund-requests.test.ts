@@ -1,5 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
+  buildRefundApprovedEmail,
+  buildRefundDeclinedEmail,
   buildRefundRequestEmail,
   findRefundBlocker,
   type RefundFacts,
@@ -86,5 +88,30 @@ describe("buildRefundRequestEmail", () => {
     });
     expect(email.to).toBe("ada@example.com");
     expect(email.body).toContain("$159.96, the amount you paid");
+  });
+});
+
+describe("the outcome emails", () => {
+  const input = {
+    buyerName: "Ada",
+    buyerEmail: "ada@example.com",
+    courseTitle: "Design Systems",
+  };
+
+  it("tells an approved Buyer the amount and what they lose", () => {
+    const approved = (kind: "individual" | "team") =>
+      buildRefundApprovedEmail({ ...input, amountRefunded: 7900, kind }).body;
+    expect(approved("individual")).toContain("$79.00");
+    expect(approved("individual")).toContain("access to the course has ended");
+    expect(approved("team")).toContain("seats from this purchase are now void");
+  });
+
+  it("tells a declined Buyer why, and what they keep", () => {
+    const declined = (kind: "individual" | "team") =>
+      buildRefundDeclinedEmail({ ...input, declineReason: "Too late", kind })
+        .body;
+    expect(declined("individual")).toContain("The reason: Too late");
+    expect(declined("individual")).toContain("still have access");
+    expect(declined("team")).toContain("can be claimed again");
   });
 });

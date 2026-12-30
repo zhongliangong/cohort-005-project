@@ -247,6 +247,8 @@ export const refundRequests = sqliteTable(
     requestedAt: text("requested_at")
       .notNull()
       .$defaultFn(() => new Date().toISOString()),
+    // What the Buyer is told. Null unless the request was declined.
+    declineReason: text("decline_reason"),
     resolvedAt: text("resolved_at"),
     resolvedByUserId: integer("resolved_by_user_id").references(() => users.id),
   },
