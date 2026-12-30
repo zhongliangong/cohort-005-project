@@ -12,6 +12,7 @@ import { Ticket, AlertCircle, CheckCircle2, Globe } from "lucide-react";
 import { data } from "react-router";
 import { db } from "~/db";
 import { purchases, coupons, courses, enrollments } from "~/db/schema";
+import { areSeatsFrozen } from "~/lib/refund-requests.server";
 import { eq, and } from "drizzle-orm";
 
 function getCourseById(id: number) {
@@ -50,6 +51,13 @@ function redeemCoupon(
 
   if (coupon.redeemedByUserId !== null) {
     return { ok: false, error: "Coupon has already been redeemed" };
+  }
+
+  if (areSeatsFrozen(coupon.purchaseId)) {
+    return {
+      ok: false,
+      error: "This seat is on hold while a Refund Request is reviewed",
+    };
   }
 
   const existingEnrollment = db
@@ -137,6 +145,8 @@ export async function loader({ params, request }: Route.LoaderArgs) {
   const alreadyRedeemed = coupon.redeemedByUserId !== null;
   const alreadyEnrolled = isUserEnrolled(currentUserId, coupon.courseId);
 
+  const seatFrozen = !alreadyRedeemed && areSeatsFrozen(coupon.purchaseId);
+
   // Check country mismatch upfront so we can show a clear message
   let countryMismatch = false;
   if (!alreadyRedeemed && !alreadyEnrolled) {
@@ -156,6 +166,7 @@ export async function loader({ params, request }: Route.LoaderArgs) {
     code,
     alreadyRedeemed,
     alreadyEnrolled,
+    seatFrozen,
     countryMismatch,
   };
 }
@@ -194,8 +205,14 @@ export default function Redeem({
   loaderData,
   actionData,
 }: Route.ComponentProps) {
-  const { course, code, alreadyRedeemed, alreadyEnrolled, countryMismatch } =
-    loaderData;
+  const {
+    course,
+    code,
+    alreadyRedeemed,
+    alreadyEnrolled,
+    seatFrozen,
+    countryMismatch,
+  } = loaderData;
   const fetcher = useFetcher();
   const isSubmitting = fetcher.state !== "idle";
 
@@ -208,7 +225,8 @@ export default function Redeem({
   }, [fetcher.data, actionData]);
 
   // Determine which state to show
-  const canRedeem = !alreadyRedeemed && !alreadyEnrolled && !countryMismatch;
+  const canRedeem =
+    !alreadyRedeemed && !alreadyEnrolled && !seatFrozen && !countryMismatch;
 
   return (
     <div className="mx-auto max-w-2xl p-6 lg:p-8">
@@ -259,6 +277,17 @@ export default function Redeem({
                   Go to Course
                 </Button>
               </Link>
+            </div>
+          ) : seatFrozen ? (
+            <div className="rounded-lg bg-amber-50 p-4 dark:bg-amber-900/20">
+              <div className="flex items-center justify-center gap-2 text-amber-700 dark:text-amber-400">
+                <AlertCircle className="size-5" />
+                <span className="font-medium">This seat is on hold</span>
+              </div>
+              <p className="mt-2 text-sm text-muted-foreground">
+                It can&apos;t be claimed while a Refund Request for it is being
+                reviewed. Please ask the person who shared this link.
+              </p>
             </div>
           ) : countryMismatch ? (
             <div className="rounded-lg bg-amber-50 p-4 dark:bg-amber-900/20">
