@@ -85,6 +85,13 @@
       "when": 1798592548869,
       "tag": "0011_nosy_quasar",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "6",
+      "when": 1798621700575,
+      "tag": "0012_quiet_goliath",
+      "breakpoints": true
     }
   ]
 }

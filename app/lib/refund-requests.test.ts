@@ -100,10 +100,26 @@ describe("the outcome emails", () => {
 
   it("tells an approved Buyer the amount and what they lose", () => {
     const approved = (kind: "individual" | "team") =>
-      buildRefundApprovedEmail({ ...input, amountRefunded: 7900, kind }).body;
+      buildRefundApprovedEmail({
+        ...input,
+        amountRefunded: 7900,
+        kind,
+        keepsAccess: false,
+      }).body;
     expect(approved("individual")).toContain("$79.00");
     expect(approved("individual")).toContain("access to the course has ended");
     expect(approved("team")).toContain("seats from this purchase are now void");
+  });
+
+  it("does not say access has ended when a Seat still gives it", () => {
+    const { body } = buildRefundApprovedEmail({
+      ...input,
+      amountRefunded: 7900,
+      kind: "individual",
+      keepsAccess: true,
+    });
+    expect(body).toContain("still have access");
+    expect(body).not.toContain("has ended");
   });
 
   it("tells a declined Buyer why, and what they keep", () => {

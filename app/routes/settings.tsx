@@ -12,6 +12,7 @@ import { Label } from "~/components/ui/label";
 import { Textarea } from "~/components/ui/textarea";
 import { RefundStatusBadge } from "~/components/refund-status-badge";
 import {
+  RefundStatus,
   UserRole,
   users,
   courses,
@@ -64,6 +65,7 @@ export async function loader({ request }: Route.LoaderArgs) {
       reason: refundRequests.reason,
       requestedAt: refundRequests.requestedAt,
       status: refundRequests.status,
+      refundStatus: refundRequests.refundStatus,
       declineReason: refundRequests.declineReason,
     })
     .from(refundRequests)
@@ -225,13 +227,22 @@ export default function Settings({ loaderData }: Route.ComponentProps) {
                   >
                     {refundRequest.courseTitle}
                   </Link>
-                  <RefundStatusBadge status={refundRequest.status} />
+                  <RefundStatusBadge
+                    status={refundRequest.status}
+                    refundStatus={refundRequest.refundStatus}
+                  />
                 </div>
                 <p className="mt-1 text-sm text-muted-foreground">
                   {formatPrice(refundRequest.amountPaid)} · requested{" "}
                   {new Date(refundRequest.requestedAt).toLocaleDateString()}
                 </p>
                 <p className="mt-2 text-sm">{refundRequest.reason}</p>
+                {refundRequest.refundStatus === RefundStatus.Failed && (
+                  <p className="mt-2 border-t pt-2 text-sm">
+                    We could not send your refund. It is still approved, and our
+                    team is following it up.
+                  </p>
+                )}
                 {refundRequest.declineReason && (
                   <p className="mt-2 border-t pt-2 text-sm">
                     <span className="font-medium">Why we declined it:</span>{" "}

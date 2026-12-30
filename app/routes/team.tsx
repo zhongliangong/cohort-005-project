@@ -20,6 +20,7 @@ import {
 import { eq, and, count, desc } from "drizzle-orm";
 import { formatPrice } from "~/lib/utils";
 import { RefundRequestForm } from "~/components/refund-request-form";
+import { RefundStatusBadge } from "~/components/refund-status-badge";
 import {
   getSeatHold,
   findRefundRequest,
@@ -64,12 +65,6 @@ function getTeamPurchases(buyerId: number, teamId: number) {
     .orderBy(desc(purchases.createdAt))
     .all();
 }
-
-const REFUND_REQUEST_LABELS: Record<RefundRequestStatus, string> = {
-  [RefundRequestStatus.Requested]: "Refund Request under review",
-  [RefundRequestStatus.Approved]: "Refunded",
-  [RefundRequestStatus.Declined]: "Refund Request declined",
-};
 
 function getCourseById(id: number) {
   return db.select().from(courses).where(eq(courses.id, id)).get();
@@ -171,7 +166,7 @@ export async function loader({ request }: Route.LoaderArgs) {
       claimedSeats,
       amountPaid: purchase.amountPaid,
       purchasedAt: purchase.createdAt,
-      refundStatus: findRefundRequest(purchase.id)?.status ?? null,
+      refundRequest: findRefundRequest(purchase.id) ?? null,
       canRequestRefund: getRefundBlocker(purchase) === null,
     })
   );
@@ -307,14 +302,19 @@ export default function Team({ loaderData }: Route.ComponentProps) {
                       {new Date(purchase.purchasedAt).toLocaleDateString()}
                     </p>
                     <p className="text-sm text-muted-foreground">
-                      {purchase.refundStatus === RefundRequestStatus.Approved
+                      {purchase.refundRequest?.status ===
+                      RefundRequestStatus.Approved
                         ? `${purchase.seats} seats, now void`
                         : `${purchase.claimedSeats} / ${purchase.seats} seats claimed`}
                     </p>
                   </div>
-                  {purchase.refundStatus && (
-                    <p className="text-sm font-medium">
-                      {REFUND_REQUEST_LABELS[purchase.refundStatus]}
+                  {purchase.refundRequest && (
+                    <p className="flex items-center gap-2 text-sm font-medium">
+                      Refund Request
+                      <RefundStatusBadge
+                        status={purchase.refundRequest.status}
+                        refundStatus={purchase.refundRequest.refundStatus}
+                      />
                     </p>
                   )}
                   {purchase.canRequestRefund && (

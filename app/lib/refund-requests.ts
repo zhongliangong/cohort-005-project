@@ -105,6 +105,8 @@ export function buildRefundApprovedEmail(input: {
   courseTitle: string;
   amountRefunded: number;
   kind: "individual" | "team";
+  /** They also hold a Seat on the same course. */
+  keepsAccess: boolean;
 }) {
   return {
     to: input.buyerEmail,
@@ -113,11 +115,13 @@ export function buildRefundApprovedEmail(input: {
       `Hi ${input.buyerName},`,
       "",
       `We have approved your Refund Request for "${input.courseTitle}".`,
-      `We are refunding ${formatPrice(input.amountRefunded)}, the full amount you paid.`,
+      `We will send you ${formatPrice(input.amountRefunded)}, the full amount you paid. You can follow the refund on your settings page.`,
       "",
       input.kind === "team"
         ? "The seats from this purchase are now void, and their coupons no longer work."
-        : "Your access to the course has ended. We have kept your progress in case you come back.",
+        : input.keepsAccess
+          ? "You still have access to the course through your team seat."
+          : "Your access to the course has ended. We have kept your progress in case you come back.",
       "",
       "— The Cadence team",
     ].join("\n"),

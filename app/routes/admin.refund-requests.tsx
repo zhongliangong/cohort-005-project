@@ -9,6 +9,7 @@ import type { Route } from "./+types/admin.refund-requests";
 import { db } from "~/db";
 import {
   RefundRequestStatus,
+  RefundStatus,
   coupons,
   courses,
   purchases,
@@ -20,7 +21,10 @@ import {
   buildRefundApprovedEmail,
   buildRefundDeclinedEmail,
 } from "~/lib/refund-requests";
-import { reviewRefundRequest } from "~/lib/refund-requests.server";
+import {
+  recordRefundOutcome,
+  reviewRefundRequest,
+} from "~/lib/refund-requests.server";
 import { formatPrice } from "~/lib/utils";
 import { parseFormData } from "~/lib/validation";
 import { Button } from "~/components/ui/button";
@@ -42,6 +46,14 @@ const reviewSchema = z.discriminatedUnion("intent", [
       .min(10, "Tell the buyer a little more about why.")
       .max(1000, "Please keep the reason under 1000 characters."),
   }),
+  z.object({
+    intent: z.literal("mark-sent"),
+    requestId: z.coerce.number().int().positive(),
+  }),
+  z.object({
+    intent: z.literal("mark-failed"),
+    requestId: z.coerce.number().int().positive(),
+  }),
 ]);
 
 export function meta() {
@@ -49,6 +61,16 @@ export function meta() {
     { title: "Refund Requests — Cadence" },
     { name: "description", content: "Approve or decline Refund Requests" },
   ];
+}
+
+function isWaitingForMoney(row: {
+  status: RefundRequestStatus;
+  refundStatus: RefundStatus | null;
+}) {
+  return (
+    row.status === RefundRequestStatus.Approved &&
+    row.refundStatus !== RefundStatus.Issued
+  );
 }
 
 export async function loader({ request }: Route.LoaderArgs) {
@@ -60,6 +82,7 @@ export async function loader({ request }: Route.LoaderArgs) {
     .select({
       id: refundRequests.id,
       status: refundRequests.status,
+      refundStatus: refundRequests.refundStatus,
       reason: refundRequests.reason,
       declineReason: refundRequests.declineReason,
       requestedAt: refundRequests.requestedAt,
@@ -88,8 +111,10 @@ export async function loader({ request }: Route.LoaderArgs) {
     open: requests
       .filter((row) => row.status === RefundRequestStatus.Requested)
       .reverse(),
-    reviewed: requests.filter(
-      (row) => row.status !== RefundRequestStatus.Requested
+    toSend: requests.filter(isWaitingForMoney).reverse(),
+    finished: requests.filter(
+      (row) =>
+        row.status !== RefundRequestStatus.Requested && !isWaitingForMoney(row)
     ),
   };
 }
@@ -106,7 +131,19 @@ export async function action({ request }: Route.ActionArgs) {
   }
 
   const review = parsed.data;
-  const { purchase, course, buyer, kind } = reviewRefundRequest(
+
+  if (review.intent === "mark-sent" || review.intent === "mark-failed") {
+    const sent = review.intent === "mark-sent";
+    recordRefundOutcome(
+      review.requestId,
+      sent ? RefundStatus.Issued : RefundStatus.Failed
+    );
+    return {
+      message: sent ? "Refund marked as sent." : "Refund marked as failed.",
+    };
+  }
+
+  const { purchase, course, buyer, kind, keepsAccess } = reviewRefundRequest(
     review.requestId,
     userId,
     review.intent === "approve"
@@ -125,6 +162,7 @@ export async function action({ request }: Route.ActionArgs) {
       ? buildRefundApprovedEmail({
           ...recipient,
           amountRefunded: purchase.amountPaid,
+          keepsAccess,
         })
       : buildRefundDeclinedEmail({
           ...recipient,
@@ -158,7 +196,10 @@ function RequestDetails({ request }: { request: OpenRequest }) {
             {request.buyerName} · {request.buyerEmail}
           </p>
         </div>
-        <RefundStatusBadge status={request.status} />
+        <RefundStatusBadge
+          status={request.status}
+          refundStatus={request.refundStatus}
+        />
       </div>
       <p className="text-sm text-muted-foreground">
         {formatPrice(request.amountPaid)}
@@ -210,9 +251,10 @@ function OpenRequestCard({
               <p className="text-sm">
                 {request.seats > 0
                   ? "This voids every seat from the purchase."
-                  : "This ends the buyer's access to the course."}{" "}
+                  : "This ends the buyer's access to the course, unless they also have a team seat on it."}{" "}
                 Cadence does not send the money: you need to pay{" "}
-                {formatPrice(request.amountPaid)} back to the buyer yourself.
+                {formatPrice(request.amountPaid)} back to the buyer yourself,
+                then mark it as sent here.
               </p>
             ) : (
               <Textarea
@@ -247,10 +289,82 @@ function OpenRequestCard({
   );
 }
 
+function RefundToSendCard({
+  request,
+  fetcher,
+}: {
+  request: OpenRequest;
+  fetcher: ReviewFetcher;
+}) {
+  const [isConfirming, setIsConfirming] = useState(false);
+  const isSubmitting = fetcher.state !== "idle";
+
+  return (
+    <Card>
+      <CardContent className="space-y-3">
+        <RequestDetails request={request} />
+        <fetcher.Form method="post" className="space-y-3 border-t pt-3">
+          <input type="hidden" name="requestId" value={request.id} />
+          {isConfirming ? (
+            <>
+              <p className="text-sm">
+                Have you sent {formatPrice(request.amountPaid)} to{" "}
+                {request.buyerName}? You can&apos;t undo this.
+              </p>
+              <div className="flex gap-2">
+                <Button
+                  type="submit"
+                  size="sm"
+                  name="intent"
+                  value="mark-sent"
+                  disabled={isSubmitting}
+                >
+                  Yes, it was sent
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => setIsConfirming(false)}
+                >
+                  Back
+                </Button>
+              </div>
+            </>
+          ) : (
+            <div className="flex gap-2">
+              <Button
+                key="confirm"
+                type="button"
+                size="sm"
+                onClick={() => setIsConfirming(true)}
+              >
+                Mark as sent
+              </Button>
+              {request.refundStatus !== RefundStatus.Failed && (
+                <Button
+                  type="submit"
+                  size="sm"
+                  variant="outline"
+                  name="intent"
+                  value="mark-failed"
+                  disabled={isSubmitting}
+                >
+                  Mark as failed
+                </Button>
+              )}
+            </div>
+          )}
+        </fetcher.Form>
+      </CardContent>
+    </Card>
+  );
+}
+
 export default function AdminRefundRequests({
   loaderData,
 }: Route.ComponentProps) {
-  const { open, reviewed } = loaderData;
+  const { open, toSend, finished } = loaderData;
   // Held here, not in the card: a reviewed card leaves the list before it could
   // show its own message.
   const fetcher = useFetcher<typeof action>();
@@ -301,11 +415,28 @@ export default function AdminRefundRequests({
           )}
         </section>
 
-        {reviewed.length > 0 && (
+        {toSend.length > 0 && (
           <section>
-            <h2 className="mb-4 text-lg font-semibold">Reviewed</h2>
+            <h2 className="mb-4 text-lg font-semibold">
+              Refunds to send ({toSend.length})
+            </h2>
             <div className="space-y-4">
-              {reviewed.map((request) => (
+              {toSend.map((request) => (
+                <RefundToSendCard
+                  key={request.id}
+                  request={request}
+                  fetcher={fetcher}
+                />
+              ))}
+            </div>
+          </section>
+        )}
+
+        {finished.length > 0 && (
+          <section>
+            <h2 className="mb-4 text-lg font-semibold">Finished</h2>
+            <div className="space-y-4">
+              {finished.map((request) => (
                 <Card key={request.id}>
                   <CardContent className="space-y-3">
                     <RequestDetails request={request} />

@@ -14,6 +14,7 @@ import {
   videoWatchEvents,
   LessonProgressStatus,
   RefundRequestStatus,
+  RefundStatus,
 } from "~/db/schema";
 import {
   findRefundBlocker,
@@ -164,7 +165,8 @@ export type RefundDecision =
 /**
  * Settles an open Refund Request. Approving ends the Buyer's enrollment, or
  * voids the Seats of a Team Purchase (see getSeatHold). It does not move money:
- * there is no payment provider, so someone has to send the Refund.
+ * there is no payment provider, so the Refund is pending until someone sends it
+ * and calls recordRefundOutcome.
  */
 export function reviewRefundRequest(
   requestId: number,
@@ -213,6 +215,7 @@ export function reviewRefundRequest(
           ? RefundRequestStatus.Approved
           : RefundRequestStatus.Declined,
         amountRefunded: approved ? purchase.amountPaid : null,
+        refundStatus: approved ? RefundStatus.Pending : null,
         declineReason: approved ? null : decision.reason,
         resolvedAt: new Date().toISOString(),
         resolvedByUserId: reviewerId,
@@ -220,7 +223,21 @@ export function reviewRefundRequest(
       .where(eq(refundRequests.id, request.id))
       .run();
 
-    if (approved && kind === "individual") {
+    // An enrollment does not record what it came from, so a Seat the Buyer
+    // claimed for the same course still entitles them to it.
+    const claimedSeat = tx
+      .select({ id: coupons.id })
+      .from(coupons)
+      .where(
+        and(
+          eq(coupons.redeemedByUserId, purchase.userId),
+          eq(coupons.courseId, purchase.courseId)
+        )
+      )
+      .get();
+    const keepsAccess = claimedSeat !== undefined;
+
+    if (approved && kind === "individual" && !keepsAccess) {
       tx.delete(enrollments)
         .where(
           and(
@@ -231,6 +248,37 @@ export function reviewRefundRequest(
         .run();
     }
 
-    return { purchase, course, buyer, kind };
+    return { purchase, course, buyer, kind, keepsAccess };
   });
+}
+
+/** Records whether the money for an approved Refund Request was sent. */
+export function recordRefundOutcome(
+  requestId: number,
+  outcome: RefundStatus.Issued | RefundStatus.Failed
+) {
+  const request = db
+    .select()
+    .from(refundRequests)
+    .where(eq(refundRequests.id, requestId))
+    .get();
+
+  if (!request) {
+    throw data("Refund Request not found.", { status: 404 });
+  }
+
+  // An Issued Refund is finished. A failed one can still be sent later.
+  if (
+    request.status !== RefundRequestStatus.Approved ||
+    request.refundStatus === RefundStatus.Issued
+  ) {
+    throw data("This Refund Request has no Refund waiting to be sent.", {
+      status: 409,
+    });
+  }
+
+  db.update(refundRequests)
+    .set({ refundStatus: outcome })
+    .where(eq(refundRequests.id, requestId))
+    .run();
 }
