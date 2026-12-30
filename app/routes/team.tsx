@@ -12,10 +12,19 @@ import {
   teamMembers,
   coupons,
   courses,
+  purchases,
   users,
+  RefundRequestStatus,
   TeamMemberRole,
 } from "~/db/schema";
-import { eq, and } from "drizzle-orm";
+import { eq, and, count, desc } from "drizzle-orm";
+import { formatPrice } from "~/lib/utils";
+import { RefundRequestForm } from "~/components/refund-request-form";
+import {
+  areSeatsFrozen,
+  findRefundRequest,
+  getRefundBlocker,
+} from "~/lib/refund-requests.server";
 
 function getTeamForAdmin(userId: number) {
   const membership = db
@@ -37,6 +46,30 @@ function getTeamForAdmin(userId: number) {
 function getCouponsForTeam(teamId: number) {
   return db.select().from(coupons).where(eq(coupons.teamId, teamId)).all();
 }
+
+// Joining coupons keeps this to Team Purchases: only those have Seats.
+function getTeamPurchases(buyerId: number, teamId: number) {
+  return db
+    .select({
+      purchase: purchases,
+      courseTitle: courses.title,
+      seats: count(coupons.id),
+      claimedSeats: count(coupons.redeemedByUserId),
+    })
+    .from(purchases)
+    .innerJoin(coupons, eq(coupons.purchaseId, purchases.id))
+    .innerJoin(courses, eq(purchases.courseId, courses.id))
+    .where(and(eq(purchases.userId, buyerId), eq(coupons.teamId, teamId)))
+    .groupBy(purchases.id)
+    .orderBy(desc(purchases.createdAt))
+    .all();
+}
+
+const REFUND_REQUEST_LABELS: Record<RefundRequestStatus, string> = {
+  [RefundRequestStatus.Requested]: "Refund Request under review",
+  [RefundRequestStatus.Approved]: "Refunded",
+  [RefundRequestStatus.Declined]: "Refund Request declined",
+};
 
 function getCourseById(id: number) {
   return db.select().from(courses).where(eq(courses.id, id)).get();
@@ -60,6 +93,7 @@ interface CouponRow {
   courseId: number;
   courseTitle: string;
   redeemedByEmail: string | null;
+  frozen: boolean;
   createdAt: string;
 }
 
@@ -127,6 +161,19 @@ export async function loader({ request }: Route.LoaderArgs) {
     })
   );
 
+  const teamPurchases = getTeamPurchases(currentUserId, team.id).map(
+    ({ purchase, courseTitle, seats, claimedSeats }) => ({
+      id: purchase.id,
+      courseTitle,
+      seats,
+      claimedSeats,
+      amountPaid: purchase.amountPaid,
+      purchasedAt: purchase.createdAt,
+      refundStatus: findRefundRequest(purchase.id)?.status ?? null,
+      canRequestRefund: getRefundBlocker(purchase) === null,
+    })
+  );
+
   // Build coupon rows with redeemer email
   const couponRows: CouponRow[] = allCoupons.map((coupon) => {
     let redeemedByEmail: string | null = null;
@@ -141,11 +188,12 @@ export async function loader({ request }: Route.LoaderArgs) {
       courseId: coupon.courseId,
       courseTitle: course?.title ?? "Unknown Course",
       redeemedByEmail,
+      frozen: areSeatsFrozen(coupon.purchaseId),
       createdAt: coupon.createdAt,
     };
   });
 
-  return { courseStats, couponRows };
+  return { courseStats, couponRows, teamPurchases };
 }
 
 function CopyButton({ code }: { code: string }) {
@@ -181,7 +229,7 @@ function CopyButton({ code }: { code: string }) {
 }
 
 export default function Team({ loaderData }: Route.ComponentProps) {
-  const { courseStats, couponRows } = loaderData;
+  const { courseStats, couponRows, teamPurchases } = loaderData;
   const [courseFilter, setCourseFilter] = useState<number | "all">("all");
 
   const filteredCoupons =
@@ -243,6 +291,41 @@ export default function Team({ loaderData }: Route.ComponentProps) {
         </div>
       )}
 
+      {teamPurchases.length > 0 && (
+        <div className="mb-8">
+          <h2 className="mb-4 text-lg font-semibold">Team purchases</h2>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {teamPurchases.map((purchase) => (
+              <Card key={purchase.id}>
+                <CardContent className="space-y-3">
+                  <div>
+                    <h3 className="font-medium">{purchase.courseTitle}</h3>
+                    <p className="text-sm text-muted-foreground">
+                      {formatPrice(purchase.amountPaid)} · bought{" "}
+                      {new Date(purchase.purchasedAt).toLocaleDateString()}
+                    </p>
+                    <p className="text-sm text-muted-foreground">
+                      {purchase.claimedSeats} / {purchase.seats} seats claimed
+                    </p>
+                  </div>
+                  {purchase.refundStatus && (
+                    <p className="text-sm font-medium">
+                      {REFUND_REQUEST_LABELS[purchase.refundStatus]}
+                    </p>
+                  )}
+                  {purchase.canRequestRefund && (
+                    <RefundRequestForm
+                      purchaseId={purchase.id}
+                      amountPaid={purchase.amountPaid}
+                    />
+                  )}
+                </CardContent>
+              </Card>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* Coupon list */}
       <div>
         <div className="mb-4 flex items-center justify-between">
@@ -296,6 +379,10 @@ export default function Team({ loaderData }: Route.ComponentProps) {
                         <span className="text-muted-foreground">
                           Claimed by {coupon.redeemedByEmail}
                         </span>
+                      ) : coupon.frozen ? (
+                        <span className="inline-flex items-center rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800 dark:bg-amber-900/30 dark:text-amber-300">
+                          On hold
+                        </span>
                       ) : (
                         <span className="inline-flex items-center rounded-full bg-green-100 px-2 py-0.5 text-xs font-medium text-green-700 dark:bg-green-900/30 dark:text-green-400">
                           Unclaimed
@@ -303,7 +390,7 @@ export default function Team({ loaderData }: Route.ComponentProps) {
                       )}
                     </td>
                     <td className="px-4 py-3">
-                      {!coupon.redeemedByEmail && (
+                      {!coupon.redeemedByEmail && !coupon.frozen && (
                         <CopyButton code={coupon.code} />
                       )}
                     </td>
