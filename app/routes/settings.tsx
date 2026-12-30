@@ -10,9 +10,10 @@ import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { Label } from "~/components/ui/label";
 import { Textarea } from "~/components/ui/textarea";
+import { RefundStatusBadge } from "~/components/refund-status-badge";
 import {
+  RefundStatus,
   UserRole,
-  RefundRequestStatus,
   users,
   courses,
   purchases,
@@ -21,7 +22,7 @@ import {
 import { AlertTriangle } from "lucide-react";
 import { data, isRouteErrorResponse, Link } from "react-router";
 import { db } from "~/db";
-import { and, eq } from "drizzle-orm";
+import { desc, eq } from "drizzle-orm";
 import { formatPrice } from "~/lib/utils";
 
 const settingsSchema = z.object({
@@ -55,7 +56,7 @@ export async function loader({ request }: Route.LoaderArgs) {
     throw data("User not found.", { status: 404 });
   }
 
-  const openRefundRequests = db
+  const userRefundRequests = db
     .select({
       id: refundRequests.id,
       courseTitle: courses.title,
@@ -63,16 +64,15 @@ export async function loader({ request }: Route.LoaderArgs) {
       amountPaid: purchases.amountPaid,
       reason: refundRequests.reason,
       requestedAt: refundRequests.requestedAt,
+      status: refundRequests.status,
+      refundStatus: refundRequests.refundStatus,
+      declineReason: refundRequests.declineReason,
     })
     .from(refundRequests)
     .innerJoin(purchases, eq(refundRequests.purchaseId, purchases.id))
     .innerJoin(courses, eq(purchases.courseId, courses.id))
-    .where(
-      and(
-        eq(purchases.userId, currentUserId),
-        eq(refundRequests.status, RefundRequestStatus.Requested)
-      )
-    )
+    .where(eq(purchases.userId, currentUserId))
+    .orderBy(desc(refundRequests.requestedAt))
     .all();
 
   return {
@@ -83,7 +83,7 @@ export async function loader({ request }: Route.LoaderArgs) {
       bio: currentUser.bio,
       role: currentUser.role,
     },
-    openRefundRequests,
+    userRefundRequests,
   };
 }
 
@@ -122,7 +122,7 @@ export async function action({ request }: Route.ActionArgs) {
 }
 
 export default function Settings({ loaderData }: Route.ComponentProps) {
-  const { user, openRefundRequests } = loaderData;
+  const { user, userRefundRequests } = loaderData;
   const fetcher = useFetcher();
   const nameInputRef = useRef<HTMLInputElement>(null);
 
@@ -209,18 +209,16 @@ export default function Settings({ loaderData }: Route.ComponentProps) {
         </CardContent>
       </Card>
 
-      {openRefundRequests.length > 0 && (
+      {userRefundRequests.length > 0 && (
         <Card className="mt-8 max-w-md">
           <CardHeader>
             <h2 className="text-lg font-semibold">Refund Requests</h2>
             <p className="text-sm text-muted-foreground">
-              {openRefundRequests.length === 1
-                ? "One Refund Request is waiting for our review."
-                : `${openRefundRequests.length} Refund Requests are waiting for our review.`}
+              Our team reviews every Refund Request by hand.
             </p>
           </CardHeader>
           <CardContent className="space-y-4">
-            {openRefundRequests.map((refundRequest) => (
+            {userRefundRequests.map((refundRequest) => (
               <div key={refundRequest.id} className="rounded-md border p-3">
                 <div className="flex items-start justify-between gap-3">
                   <Link
@@ -229,15 +227,28 @@ export default function Settings({ loaderData }: Route.ComponentProps) {
                   >
                     {refundRequest.courseTitle}
                   </Link>
-                  <span className="shrink-0 rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-medium text-amber-800 dark:bg-amber-900/30 dark:text-amber-300">
-                    Under review
-                  </span>
+                  <RefundStatusBadge
+                    status={refundRequest.status}
+                    refundStatus={refundRequest.refundStatus}
+                  />
                 </div>
                 <p className="mt-1 text-sm text-muted-foreground">
                   {formatPrice(refundRequest.amountPaid)} · requested{" "}
                   {new Date(refundRequest.requestedAt).toLocaleDateString()}
                 </p>
                 <p className="mt-2 text-sm">{refundRequest.reason}</p>
+                {refundRequest.refundStatus === RefundStatus.Failed && (
+                  <p className="mt-2 border-t pt-2 text-sm">
+                    We could not send your refund. It is still approved, and our
+                    team is following it up.
+                  </p>
+                )}
+                {refundRequest.declineReason && (
+                  <p className="mt-2 border-t pt-2 text-sm">
+                    <span className="font-medium">Why we declined it:</span>{" "}
+                    {refundRequest.declineReason}
+                  </p>
+                )}
               </div>
             ))}
           </CardContent>

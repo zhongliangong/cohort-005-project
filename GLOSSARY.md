@@ -39,5 +39,16 @@ A **Buyer**'s one and only ask for the money back on a particular **Purchase**, 
 _Avoid_: Cancellation, reversal, chargeback
 
 **Refund**:
-The full amount paid for a **Purchase**, returned to its **Buyer** because a **Refund Request** was approved.
+The full amount paid for a **Purchase**, owed back to its **Buyer** because a **Refund Request** was approved.
 _Avoid_: Cancellation, reversal, chargeback
+
+**Pending Refund**:
+A **Refund** that has not been confirmed as sent yet.
+_Avoid_: Pending (for a **Refund Request** nobody has reviewed)
+
+**Issued Refund**:
+A **Refund** confirmed as sent to the **Buyer**.
+_Avoid_: Completed, paid out
+
+**Failed Refund**:
+A **Refund** that could not be sent. Its **Refund Request** stays approved, because the decision has not changed.

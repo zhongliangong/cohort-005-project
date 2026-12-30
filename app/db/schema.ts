@@ -37,6 +37,14 @@ export enum RefundRequestStatus {
   Declined = "declined",
 }
 
+// Where the money is. Separate from RefundRequestStatus, which is the decision:
+// a payment can fail without the approval changing.
+export enum RefundStatus {
+  Pending = "pending",
+  Issued = "issued",
+  Failed = "failed",
+}
+
 export enum TeamMemberRole {
   Admin = "admin",
   Member = "member",
@@ -247,6 +255,10 @@ export const refundRequests = sqliteTable(
     requestedAt: text("requested_at")
       .notNull()
       .$defaultFn(() => new Date().toISOString()),
+    // Null until someone approves, because only then is there a Refund.
+    refundStatus: text("refund_status").$type<RefundStatus>(),
+    // What the Buyer is told. Null unless the request was declined.
+    declineReason: text("decline_reason"),
     resolvedAt: text("resolved_at"),
     resolvedByUserId: integer("resolved_by_user_id").references(() => users.id),
   },
